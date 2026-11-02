@@ -95,10 +95,11 @@ type loadedMsg struct {
 type refreshMsg struct{ feed *feed }
 
 type feed struct {
-	refresh int
-	owner   *source
-	last    *loadedMsg
-	cache   *cache
+	refresh  int
+	fetching bool
+	owner    *source
+	last     *loadedMsg
+	cache    *cache
 }
 
 type feeds map[string]*feed
@@ -163,6 +164,7 @@ func (s *source) Init() tea.Cmd {
 }
 
 func (s *source) fetch(before []string, busts ...string) tea.Cmd {
+	s.feed.fetching = true
 	return func() tea.Msg {
 		if len(before) > 0 {
 			if err := runArgv(before); err != nil {
@@ -191,7 +193,7 @@ func (s *source) update(msg tea.Msg) (cmd tea.Cmd, loaded bool) {
 	switch msg := msg.(type) {
 	case loadedMsg:
 		if msg.feed == s.feed {
-			s.feed.last = &msg
+			s.feed.last, s.feed.fetching = &msg, false
 			s.loading, s.out, s.err, s.cachedAt = false, msg.out, msg.err, msg.cachedAt
 			if msg.stale && s.feed.owner == s {
 				return s.fetch(nil), true

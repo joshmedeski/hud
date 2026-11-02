@@ -29,11 +29,23 @@ type Model struct {
 	quit          bool
 	action        []string
 	lastClick     click
+	spinner       *spinner
 
 	contentHeight int
 	rowWidths     [][]int
 	rowHeights    []int
 }
+
+type spinner struct {
+	frame   int
+	running bool
+}
+
+type spinMsg struct{}
+
+const spinInterval = 100 * time.Millisecond
+
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type click struct {
 	at        time.Time
@@ -72,7 +84,7 @@ func New(cfg Config) (Model, error) {
 	if len(pages) == 0 {
 		return Model{}, fmt.Errorf("no page has any sections")
 	}
-	m := Model{pages: pages, width: 80, height: 24}
+	m := Model{pages: pages, width: 80, height: 24, spinner: &spinner{}}
 	return m.withLayout(), nil
 }
 
@@ -147,7 +159,28 @@ func useGraphemeWidths() tea.Msg {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(useGraphemeWidths, m.initPage())
+	return m.spin(tea.Batch(useGraphemeWidths, m.initPage()))
+}
+
+func (m Model) spin(cmd tea.Cmd) tea.Cmd {
+	if m.spinner.running || !m.fetching() {
+		return cmd
+	}
+	m.spinner.running = true
+	return tea.Batch(cmd, tea.Tick(spinInterval, func(time.Time) tea.Msg { return spinMsg{} }))
+}
+
+func (m Model) fetching() bool {
+	for _, cols := range m.rows() {
+		for _, panes := range cols {
+			for _, sec := range panes {
+				if sec.src().feed.fetching {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (m Model) initPage() tea.Cmd {
@@ -179,7 +212,16 @@ func (m Model) reloadPage() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	return next, next.(Model).spin(cmd)
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case spinMsg:
+		m.spinner.running = false
+		m.spinner.frame++
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.tooSmall = m.width < 20 || m.height < 5
@@ -579,8 +621,13 @@ func (m Model) viewPage() string {
 				if t, ok := sec.(*tabbed); ok {
 					tabs, active = t.titles(), t.active
 				}
+				var spin string
+				if sec.src().feed.fetching {
+					spin = spinFrames[m.spinner.frame%len(spinFrames)]
+				}
 				fc[i].panes[s] = framePane{
 					number:  base + 1,
+					spinner: spin,
 					tabs:    tabs,
 					active:  active,
 					content: sec.View(w, heights[s], focused),

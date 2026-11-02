@@ -1053,3 +1053,24 @@ func TestDoubleClickRunsDoubleclickKey(t *testing.T) {
 		t.Errorf("double click without a doubleclick key ran %q, want %q", got, "enter a")
 	}
 }
+
+func TestReloadShowsSpinnerInTitle(t *testing.T) {
+	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{{{Title: "One", Recipe: Recipe{Command: "echo hi"}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = drain(m, m.Init())
+	sec := m.allSections()[0]
+	if sec.src().feed.fetching {
+		t.Fatal("still fetching after load")
+	}
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
+	m = next.(Model)
+	if !sec.src().feed.fetching || !strings.Contains(m.viewPage(), spinFrames[m.spinner.frame%len(spinFrames)]) {
+		t.Fatal("reload didn't show the spinner")
+	}
+	m = drain(m, cmd)
+	if sec.src().feed.fetching || m.spinner.running {
+		t.Error("spinner still running after reload")
+	}
+}

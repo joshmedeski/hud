@@ -82,6 +82,7 @@ var separator = borderText(" │ ")
 
 type framePane struct {
 	number  int
+	spinner string
 	tabs    []string
 	active  int
 	content string
@@ -147,7 +148,11 @@ func (p framePane) titleBar(width int) string {
 			tabs[i] = current.Render(tab)
 		}
 	}
-	title := text.Render(strconv.Itoa(p.number)+" ") + strings.Join(tabs, DimmedStyle().Render(" - "))
+	number := strconv.Itoa(p.number)
+	if p.spinner != "" {
+		number = p.spinner
+	}
+	title := text.Render(number+" ") + strings.Join(tabs, DimmedStyle().Render(" - "))
 	title = ansi.Truncate(title, width-4, "…")
 	filler := max(width-3-lipgloss.Width(title), 1)
 	return border.Render("─") + " " + title + " " + border.Render(strings.Repeat("─", filler))
