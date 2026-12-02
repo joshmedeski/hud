@@ -96,6 +96,7 @@ type PageConfig struct {
 
 type Config struct {
 	Import  []string          `toml:"import"`
+	Clock   string            `toml:"clock"`
 	Recipes map[string]Recipe `toml:"recipe"`
 	Pages   []PageConfig      `toml:"page"`
 }
@@ -144,6 +145,9 @@ func loadConfig(path string, seen map[string]bool) (Config, error) {
 			cfg.Recipes[name] = r
 		}
 		cfg.Pages = append(cfg.Pages, c.Pages...)
+		if c.Clock != "" {
+			cfg.Clock = c.Clock
+		}
 		return nil
 	}
 	for _, imp := range own.Import {
@@ -177,6 +181,9 @@ func decodeConfig(path string) (Config, error) {
 	}
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
+	if cfg.Clock != "" && cfg.Clock != "12h" && cfg.Clock != "24h" {
+		return cfg, fmt.Errorf("%s: clock: want \"12h\" or \"24h\", got %q", path, cfg.Clock)
 	}
 	return cfg, nil
 }

@@ -778,6 +778,47 @@ func TestCalendarGroupsUpcomingDaysIntoColumns(t *testing.T) {
 	}
 }
 
+func TestClockSetting(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("a.toml", `clock = "24h"`)
+	write("b.toml", `clock = "12h"`)
+	write("bad.toml", `clock = "25h"`)
+	for _, tc := range []struct{ name, body, want string }{
+		{"later import wins", `import = ["a.toml", "b.toml"]`, "12h"},
+		{"own file wins", "import = [\"a.toml\", \"b.toml\"]\nclock = \"24h\"", "24h"},
+	} {
+		cfg, err := LoadConfig(write(strings.ReplaceAll(tc.name, " ", "")+".toml", tc.body))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if cfg.Clock != tc.want {
+			t.Errorf("%s: clock = %q, want %q", tc.name, cfg.Clock, tc.want)
+		}
+	}
+	if _, err := LoadConfig(write("invalid.toml", `import = ["bad.toml"]`)); err == nil || !strings.Contains(err.Error(), `"25h"`) {
+		t.Errorf("invalid clock error = %v", err)
+	}
+
+	t.Cleanup(func() { use24hClock = false })
+	if _, err := New(Config{Clock: "24h", Pages: []PageConfig{{Sections: [][]SectionConfig{{{Title: "t", Recipe: Recipe{Command: "true"}}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 19, 14, 0, 0, 0, time.Local)
+	if got := clockTime(at); got != "14:00" {
+		t.Errorf("clockTime(14:00) = %q, want 14:00", got)
+	}
+	if got := clockTime(at.Add(-6*time.Hour - 30*time.Minute)); got != "07:30" {
+		t.Errorf("clockTime(07:30) = %q, want 07:30", got)
+	}
+}
+
 func TestCalendarBoldsCurrentAndDimsPastEvents(t *testing.T) {
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.Local)
 	at := func(hour int) string { return time.Date(2026, 10, 19, hour, 0, 0, 0, time.Local).Format(time.RFC3339) }

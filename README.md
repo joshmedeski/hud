@@ -58,6 +58,18 @@ Imported files can import other files too, and each file loads once. Their
 recipes and pages are added before the importing file's own, in the order
 listed, and a recipe name defined in two files is an error.
 
+## Settings
+
+Top-level keys change how hud looks. They are optional:
+
+```toml
+clock = "24h" # "12h" (default) or "24h"
+```
+
+`clock` sets the time format for every pane that shows a time. A file
+that imports others wins over them, and a later import wins over an
+earlier one.
+
 ## Recipes
 
 A recipe is a `[recipe.<name>]` table:
