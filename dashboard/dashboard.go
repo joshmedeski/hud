@@ -55,6 +55,7 @@ type click struct {
 const doubleClickWindow = 400 * time.Millisecond
 
 func New(cfg Config) (Model, error) {
+	use24hClock = cfg.Clock == "24h"
 	var pages []page
 	fs := feeds{}
 	for i, pc := range cfg.Pages {
