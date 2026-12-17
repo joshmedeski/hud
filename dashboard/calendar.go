@@ -102,6 +102,8 @@ func clockTime(t time.Time) string {
 	return strings.Replace(t.Format("3:04pm"), ":00", "", 1)
 }
 
+func (p *calendarPane) Hidden() bool { return p.hideWhen(len(p.days) == 0) }
+
 func (p *calendarPane) ContentHeight() int {
 	if _, ok := p.status(); ok || len(p.days) == 0 {
 		return 1

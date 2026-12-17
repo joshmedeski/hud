@@ -72,6 +72,7 @@ A recipe is a `[recipe.<name>]` table:
 | `labels`  | Map of column → header text, replacing the generated title.                               |
 | `headers` | Set to `false` to hide the header row.                                                    |
 | `fit`     | In a `stack`, shrink the pane to its content and give the rest to the other panes.        |
+| `hide_empty` | Hide the pane while its command returns no rows (or no text). The other panes take its space. |
 | `where`   | Map of JSON key → value (or list of values). Only rows that match every key are shown.    |
 | `days`    | Show rows as a calendar of the next N days that have entries. See [Calendar](#calendar).  |
 | `date`    | JSON key holding each row's date, for `days`.                                             |
@@ -292,7 +293,7 @@ overrides a field:
   `cache` replace the recipe's value.
 - `keys` are merged with the recipe's keys. A key set in both uses the
   section's command.
-- `fit` is on if either the recipe or the section sets it.
+- `fit` and `hide_empty` are on if either the recipe or the section sets them.
 
 ```toml
 [recipe.sesh]

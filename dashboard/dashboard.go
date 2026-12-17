@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,7 +186,7 @@ func (m Model) fetching() bool {
 
 func (m Model) initPage() tea.Cmd {
 	var cmds []tea.Cmd
-	for _, cols := range m.rows() {
+	for _, cols := range m.pages[m.page].rows {
 		for _, panes := range cols {
 			for _, sec := range panes {
 				cmds = append(cmds, sec.Init())
@@ -198,7 +199,7 @@ func (m Model) initPage() tea.Cmd {
 func (m Model) reloadPage() tea.Cmd {
 	seen := map[*feed]bool{}
 	var cmds []tea.Cmd
-	for _, cols := range m.rows() {
+	for _, cols := range m.pages[m.page].rows {
 		for _, panes := range cols {
 			for _, sec := range panes {
 				if s := sec.src(); !seen[s.feed] {
@@ -233,11 +234,27 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		return m.handleMouseWheel(msg), nil
 	}
+	prev := m.slot()
 	var cmds []tea.Cmd
 	for _, sec := range m.allSections() {
 		cmds = append(cmds, sec.Update(msg))
 	}
-	return m, tea.Batch(cmds...)
+	return m.refocus(prev), tea.Batch(cmds...)
+}
+
+func (m Model) refocus(prev Section) Model {
+	idx := 0
+	for _, cols := range m.rows() {
+		for _, panes := range cols {
+			for _, sec := range panes {
+				if sec == prev {
+					m.focus = idx
+				}
+				idx++
+			}
+		}
+	}
+	return m.withLayout()
 }
 
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -446,7 +463,21 @@ func paneCol(x int, widths []int) int {
 	return -1
 }
 
-func (m Model) rows() [][]column { return m.pages[m.page].rows }
+func (m Model) rows() [][]column {
+	var rows [][]column
+	for _, cols := range m.pages[m.page].rows {
+		var row []column
+		for _, panes := range cols {
+			if col := slices.DeleteFunc(slices.Clone(panes), Section.Hidden); len(col) > 0 {
+				row = append(row, col)
+			}
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
 
 func (m Model) paneCount() int {
 	n := 0
@@ -513,6 +544,9 @@ func (m Model) allSections() []Section {
 
 func (m Model) moveFocus(delta int) Model {
 	n := m.paneCount()
+	if n == 0 {
+		return m
+	}
 	m.focus = ((m.focus+delta)%n + n) % n
 	return m
 }
@@ -543,6 +577,7 @@ func (m Model) moveFocusRow(dir int) Model {
 func (m Model) withLayout() Model {
 	m.contentHeight = max(m.height-m.headerHeight()-1, 1)
 	rows := m.rows()
+	m.focus = min(m.focus, max(m.paneCount()-1, 0))
 	m.rowWidths = make([][]int, len(rows))
 	for r, cols := range rows {
 		m.rowWidths[r] = splitEvenly(max(m.width-2*len(cols), len(cols)), len(cols))
@@ -607,6 +642,9 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) viewPage() string {
+	if len(m.rows()) == 0 {
+		return lipgloss.NewStyle().Height(m.contentHeight).Render(DimmedStyle().Render("  Nothing to show"))
+	}
 	frames := make([]string, 0, len(m.rows()))
 	base := 0
 	for r, cols := range m.rows() {

@@ -1074,3 +1074,45 @@ func TestReloadShowsSpinnerInTitle(t *testing.T) {
 		t.Error("spinner still running after reload")
 	}
 }
+
+func TestHideEmptyDropsPaneFromLayout(t *testing.T) {
+	cfg, err := LoadConfig(writeConfig(t, `
+[recipe.work]
+command = '''echo '[{"title":"a","group":"pr"}]' '''
+columns = ["title"]
+
+[[page]]
+sections = [[{ stack = [
+  { title = "Merged", recipe = "work", where = { group = "merged" }, hide_empty = true },
+  { title = "PRs", recipe = "work", where = { group = "pr" }, hide_empty = true },
+] }]]
+
+[[page]]
+sections = [[{ title = "Empty", command = "true", hide_empty = true }]]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.paneCount() != 2 {
+		t.Errorf("panes should show while loading, got %d", m.paneCount())
+	}
+	m = drain(m, m.Init())
+	view := ansi.Strip(m.viewPage())
+	if strings.Contains(view, "Merged") || !strings.Contains(view, "1 PRs") {
+		t.Errorf("empty pane should be hidden and the next renumbered:\n%s", view)
+	}
+	if got := m.focused().Title(); got != "PRs" {
+		t.Errorf("focused %q, want PRs", got)
+	}
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = drain(next.(Model), cmd)
+	m = m.moveFocus(1)
+	if view := ansi.Strip(m.viewPage()); !strings.Contains(view, "Nothing to show") {
+		t.Errorf("a page with every pane hidden = %q", view)
+	}
+}
