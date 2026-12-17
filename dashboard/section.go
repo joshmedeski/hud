@@ -19,6 +19,7 @@ import (
 type Section interface {
 	Title() string
 	Fit() bool
+	Hidden() bool
 	ContentHeight() int
 	Init() tea.Cmd
 	Update(msg tea.Msg) tea.Cmd
@@ -66,6 +67,10 @@ func (t *tabbed) Update(msg tea.Msg) tea.Cmd {
 		cmds[i] = tab.Update(msg)
 	}
 	return tea.Batch(cmds...)
+}
+
+func (t *tabbed) Hidden() bool {
+	return !slices.ContainsFunc(t.tabs, func(tab Section) bool { return !tab.Hidden() })
 }
 
 func (t *tabbed) cycle(delta int) tea.Cmd {
@@ -215,6 +220,11 @@ func (s *source) update(msg tea.Msg) (cmd tea.Cmd, loaded bool) {
 	return nil, false
 }
 
+func (s *source) hideWhen(empty bool) bool {
+	_, busy := s.status()
+	return s.recipe.HideEmpty && !busy && empty
+}
+
 func (s *source) status() (string, bool) {
 	switch {
 	case s.recipe.Command == "":
@@ -274,6 +284,8 @@ func (p *textPane) Update(msg tea.Msg) tea.Cmd {
 	}
 	return cmd
 }
+
+func (p *textPane) Hidden() bool { return p.hideWhen(strings.TrimSpace(p.text) == "") }
 
 func (p *textPane) ContentHeight() int {
 	if _, ok := p.status(); ok || p.text == "" {
@@ -580,6 +592,8 @@ func (p *listPane) ClickAt(row int) bool {
 	p.cursor = p.offset + row
 	return true
 }
+
+func (p *listPane) Hidden() bool { return p.hideWhen(len(p.items) == 0) }
 
 func (p *listPane) ContentHeight() int {
 	if _, ok := p.status(); ok || len(p.items) == 0 {

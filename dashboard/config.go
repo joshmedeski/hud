@@ -15,19 +15,20 @@ import (
 )
 
 type Recipe struct {
-	Command string            `toml:"command"`
-	Columns []string          `toml:"columns"`
-	Keys    map[string]Action `toml:"keys"`
-	Refresh int               `toml:"refresh"`
-	Colors  map[string]any    `toml:"colors"`
-	Headers *bool             `toml:"headers"`
-	Labels  map[string]string `toml:"labels"`
-	Fit     bool              `toml:"fit"`
-	Where   map[string]any    `toml:"where"`
-	Days    int               `toml:"days"`
-	Date    string            `toml:"date"`
-	End     string            `toml:"end"`
-	Cache   any               `toml:"cache"`
+	Command   string            `toml:"command"`
+	Columns   []string          `toml:"columns"`
+	Keys      map[string]Action `toml:"keys"`
+	Refresh   int               `toml:"refresh"`
+	Colors    map[string]any    `toml:"colors"`
+	Headers   *bool             `toml:"headers"`
+	Labels    map[string]string `toml:"labels"`
+	Fit       bool              `toml:"fit"`
+	HideEmpty bool              `toml:"hide_empty"`
+	Where     map[string]any    `toml:"where"`
+	Days      int               `toml:"days"`
+	Date      string            `toml:"date"`
+	End       string            `toml:"end"`
+	Cache     any               `toml:"cache"`
 }
 
 type Cache struct {
@@ -268,6 +269,7 @@ func (c Config) merge(sc SectionConfig) (Recipe, error) {
 		base.Colors = sc.Colors
 	}
 	base.Fit = base.Fit || sc.Fit
+	base.HideEmpty = base.HideEmpty || sc.HideEmpty
 	if sc.Headers != nil {
 		base.Headers = sc.Headers
 	}
