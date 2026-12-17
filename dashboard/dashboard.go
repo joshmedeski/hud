@@ -27,6 +27,7 @@ type Model struct {
 	tooSmall      bool
 	showHelp      bool
 	hidePages     bool
+	zoomed        bool
 	quit          bool
 	action        []string
 	lastClick     click
@@ -283,6 +284,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "R", "shift+r":
 		return m, m.reloadPage()
+	case "+":
+		m.zoomed = true
+		return m, nil
+	case "-":
+		m.zoomed = false
+		return m, nil
 	case "[":
 		if t, ok := m.slot().(*tabbed); ok {
 			return m, t.cycle(-1)
@@ -295,14 +302,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.hidePages {
 			return m, nil
 		}
-		m.page, m.focus = (m.page+1)%len(m.pages), 0
+		m.page, m.focus, m.zoomed = (m.page+1)%len(m.pages), 0, false
 		m = m.withLayout()
 		return m, m.initPage()
 	case "shift+tab":
 		if m.hidePages {
 			return m, nil
 		}
-		m.page, m.focus = (m.page-1+len(m.pages))%len(m.pages), 0
+		m.page, m.focus, m.zoomed = (m.page-1+len(m.pages))%len(m.pages), 0, false
 		m = m.withLayout()
 		return m, m.initPage()
 	}
@@ -394,6 +401,13 @@ func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) Model {
 
 func (m Model) hit(x, y int) (idx int, sec Section, line int, ok bool) {
 	cy := y - m.headerHeight()
+	if m.zoomed {
+		if cy < 0 || cy >= m.contentHeight {
+			return 0, nil, 0, false
+		}
+		sec := m.focused()
+		return m.focus, sec, cy - 1, sec != nil
+	}
 	top, base := 0, 0
 	for r, cols := range m.rows() {
 		if cy >= top && cy < top+m.rowHeights[r] {
@@ -646,6 +660,11 @@ func (m Model) viewPage() string {
 	if len(m.rows()) == 0 {
 		return lipgloss.NewStyle().Height(m.contentHeight).Render(DimmedStyle().Render("  Nothing to show"))
 	}
+	if m.zoomed {
+		w, h := max(m.width-2, 1), max(m.contentHeight-2, 1)
+		pane := m.framePane(m.slot(), m.focus, w, h)
+		return renderFrame([]frameColumn{{width: w, panes: []framePane{pane}}}, m.contentHeight)
+	}
 	frames := make([]string, 0, len(m.rows()))
 	base := 0
 	for r, cols := range m.rows() {
@@ -655,28 +674,32 @@ func (m Model) viewPage() string {
 			heights := stackHeights(m.rowHeights[r], panes)
 			fc[i] = frameColumn{width: w, panes: make([]framePane, len(panes))}
 			for s, sec := range panes {
-				focused := m.focus == base
-				tabs, active := []string{sec.Title()}, 0
-				if t, ok := sec.(*tabbed); ok {
-					tabs, active = t.titles(), t.active
-				}
-				var spin string
-				if sec.src().feed.fetching {
-					spin = spinFrames[m.spinner.frame%len(spinFrames)]
-				}
-				fc[i].panes[s] = framePane{
-					number:  base + 1,
-					spinner: spin,
-					tabs:    tabs,
-					active:  active,
-					content: sec.View(w, heights[s], focused),
-					height:  heights[s],
-					focused: focused,
-				}
+				fc[i].panes[s] = m.framePane(sec, base, w, heights[s])
 				base++
 			}
 		}
 		frames = append(frames, renderFrame(fc, m.rowHeights[r]))
 	}
 	return lipgloss.JoinVertical(lipgloss.Top, frames...)
+}
+
+func (m Model) framePane(sec Section, idx, width, height int) framePane {
+	focused := m.focus == idx
+	tabs, active := []string{sec.Title()}, 0
+	if t, ok := sec.(*tabbed); ok {
+		tabs, active = t.titles(), t.active
+	}
+	var spin string
+	if sec.src().feed.fetching {
+		spin = spinFrames[m.spinner.frame%len(spinFrames)]
+	}
+	return framePane{
+		number:  idx + 1,
+		spinner: spin,
+		tabs:    tabs,
+		active:  active,
+		content: sec.View(width, height, focused),
+		height:  height,
+		focused: focused,
+	}
 }

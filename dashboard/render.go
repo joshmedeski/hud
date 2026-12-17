@@ -259,6 +259,7 @@ func renderHelp(width, height int, pages bool, extra map[string]Action) string {
 		{"r", "refresh pane"},
 		{"R", "refresh page"},
 		{"[ / ]", "previous / next tab"},
+		{"+ / -", "zoom pane in / out"},
 		{"h/l ←/→", "previous / next pane"},
 		{"ctrl+h / ctrl+l", "previous / next pane"},
 		{"ctrl+j / ctrl+k", "focus pane below / above"},
