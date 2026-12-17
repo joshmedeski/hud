@@ -55,6 +55,10 @@ type click struct {
 const doubleClickWindow = 400 * time.Millisecond
 
 func New(cfg Config) (Model, error) {
+	colorCursor = lipgloss.Black
+	if cfg.Highlight != "" {
+		colorCursor = parseColor(cfg.Highlight)
+	}
 	var pages []page
 	fs := feeds{}
 	for i, pc := range cfg.Pages {

@@ -802,6 +802,44 @@ func TestCalendarBoldsCurrentAndDimsPastEvents(t *testing.T) {
 	}
 }
 
+func TestHighlightSetting(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("a.toml", `highlight = "red"`)
+	cfg, err := LoadConfig(write("own.toml", "import = [\"a.toml\"]\nhighlight = \"8\""))
+	if err != nil || cfg.Highlight != "8" {
+		t.Errorf("own file wins: highlight = %q, err = %v", cfg.Highlight, err)
+	}
+	cfg, err = LoadConfig(write("imported.toml", `import = ["a.toml"]`))
+	if err != nil || cfg.Highlight != "red" {
+		t.Errorf("imported: highlight = %q, err = %v", cfg.Highlight, err)
+	}
+	if _, err := LoadConfig(write("bad.toml", `highlight = "nope"`)); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("invalid highlight error = %v", err)
+	}
+
+	t.Cleanup(func() { colorCursor = lipgloss.Black })
+	pages := []PageConfig{{Sections: [][]SectionConfig{{{Title: "t", Recipe: Recipe{Command: "true"}}}}}}
+	if _, err := New(Config{Highlight: "8", Pages: pages}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cursorStyle().Render("x"), lipgloss.NewStyle().Background(lipgloss.Color("8")).Render("x"); got != want {
+		t.Errorf("cursor = %q, want %q", got, want)
+	}
+	if _, err := New(Config{Pages: pages}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cursorStyle().Render("x"), lipgloss.NewStyle().Background(lipgloss.Black).Render("x"); got != want {
+		t.Errorf("default cursor = %q, want %q", got, want)
+	}
+}
+
 func TestConfirmKeyAsksBeforeRunning(t *testing.T) {
 	p := loadedList(t, Recipe{
 		Command: `echo '[{"Name":"a","Path":"/tmp/a"},{"Name":"b"}]'`,
