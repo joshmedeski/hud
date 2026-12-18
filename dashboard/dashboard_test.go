@@ -1157,3 +1157,34 @@ sections = [[{ title = "Empty", command = "true", hide_empty = true }]]
 		t.Errorf("a page with every pane hidden = %q", view)
 	}
 }
+
+func TestZoomFillsPageWithFocusedPane(t *testing.T) {
+	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{
+		{{Title: "Left", Recipe: Recipe{Command: "echo left"}}, {Title: "Right", Recipe: Recipe{Command: "echo right"}}},
+		{{Title: "Bottom", Recipe: Recipe{Command: "echo bottom"}}},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	press := func(k tea.KeyPressMsg) {
+		next, _ := m.Update(k)
+		m = next.(Model)
+	}
+	press(key("l"))
+	press(key("+"))
+	lines := strings.Split(ansi.Strip(m.viewPage()), "\n")
+	if len(lines) != m.contentHeight || !strings.HasPrefix(lines[0], "┌─ 2 Right") || lipgloss.Width(lines[0]) != m.width {
+		t.Fatalf("zoomed view should be one full-size pane, got top %q and %d lines", lines[0], len(lines))
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "Left") {
+		t.Error("zoomed view still shows other panes")
+	}
+	next, _ := m.handleMouseClick(tea.MouseClickMsg{X: 3, Y: m.height - 3, Button: tea.MouseLeft})
+	if got := next.(Model).focused().Title(); got != "Right" {
+		t.Errorf("click while zoomed focused %q", got)
+	}
+	press(key("-"))
+	if !strings.Contains(m.viewPage(), "Left") {
+		t.Error("- should restore every pane")
+	}
+}

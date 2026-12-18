@@ -408,6 +408,7 @@ can sit inside a `stack`, but can't contain a stack or more tabs.
 | `r`                                   | reload the pane                   |
 | `R`                                   | reload every pane on the page     |
 | `[` / `]`                             | previous / next tab in the pane   |
+| `+` / `-`                             | zoom in / out of the pane         |
 | click                                 | focus pane and select row         |
 | scroll                                | move within the table under mouse |
 | double click                          | run `doubleclick`, else `enter`   |
