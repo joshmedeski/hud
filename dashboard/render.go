@@ -248,6 +248,13 @@ func renderFooter(width int, pages, filtering bool, query string) string {
 	return padWidth(line(false), width)
 }
 
+func renderErrorFooter(width int) string {
+	return padWidth(strings.Join([]string{
+		accentStyle().Render("enter/esc") + " " + DimmedStyle().Render("dismiss error"),
+		accentStyle().Render("y") + " " + DimmedStyle().Render("copy error"),
+	}, separator), width)
+}
+
 func renderHelp(width, height int, pages bool, extra map[string]Action) string {
 	var binds []keybind
 	if pages {

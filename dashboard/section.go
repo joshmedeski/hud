@@ -95,6 +95,8 @@ type loadedMsg struct {
 	cachedAt time.Time
 	stale    bool
 	bust     []string
+	from     *source
+	failed   error
 }
 
 type refreshMsg struct{ feed *feed }
@@ -127,14 +129,15 @@ func (fs feeds) join(r Recipe) *feed {
 }
 
 type source struct {
-	title    string
-	recipe   Recipe
-	feed     *feed
-	started  bool
-	loading  bool
-	out      []byte
-	err      error
-	cachedAt time.Time
+	title     string
+	recipe    Recipe
+	feed      *feed
+	started   bool
+	loading   bool
+	out       []byte
+	err       error
+	actionErr error
+	cachedAt  time.Time
 }
 
 func (s *source) Title() string {
@@ -171,17 +174,19 @@ func (s *source) Init() tea.Cmd {
 func (s *source) fetch(before []string, busts ...string) tea.Cmd {
 	s.feed.fetching = true
 	return func() tea.Msg {
+		var failed error
 		if len(before) > 0 {
-			if err := runArgv(before); err != nil {
-				return loadedMsg{feed: s.feed, err: err}
+			if failed = runArgv(before); failed == nil {
+				bust(busts)
+			} else {
+				busts = nil
 			}
-			bust(busts)
 		}
 		out, err := runShell(s.recipe.Command)
 		if err == nil {
 			s.feed.cache.write(out)
 		}
-		return loadedMsg{feed: s.feed, out: out, err: err, bust: busts}
+		return loadedMsg{feed: s.feed, out: out, err: err, bust: busts, from: s, failed: failed}
 	}
 }
 
@@ -200,6 +205,9 @@ func (s *source) update(msg tea.Msg) (cmd tea.Cmd, loaded bool) {
 		if msg.feed == s.feed {
 			s.feed.last, s.feed.fetching = &msg, false
 			s.loading, s.out, s.err, s.cachedAt = false, msg.out, msg.err, msg.cachedAt
+			if msg.from == s && msg.failed != nil {
+				s.actionErr = msg.failed
+			}
 			if msg.stale && s.feed.owner == s {
 				return s.fetch(nil), true
 			}
@@ -231,6 +239,8 @@ func (s *source) status() (string, bool) {
 		return "  No command configured", true
 	case s.loading:
 		return DimmedStyle().Render("  Loading…"), true
+	case s.actionErr != nil:
+		return WarningStyle().Render("  Error: " + s.actionErr.Error()), true
 	case s.err != nil:
 		return WarningStyle().Render("  Error: " + s.err.Error()), true
 	}
@@ -422,6 +432,15 @@ func (p *listPane) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if p.filtering {
 		return p.handleFilterKey(msg)
 	}
+	if p.actionErr != nil {
+		switch msg.String() {
+		case "enter", "esc":
+			p.actionErr = nil
+			return nil
+		case "y":
+			return tea.SetClipboard(p.actionErr.Error())
+		}
+	}
 	switch msg.String() {
 	case "j", "down":
 		p.cursorDown()
@@ -483,6 +502,8 @@ func (p *listPane) ConfirmPrompt() string {
 	}
 	return p.pending.prompt
 }
+
+func (p *listPane) ActionFailed() bool { return p.actionErr != nil }
 
 func (p *listPane) ConfirmNo() bool { return p.pending != nil && p.pending.no }
 

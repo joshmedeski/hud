@@ -118,6 +118,10 @@ Any open pane using one of those entries reloads:
 keys.x = { run = ["git", "worktree", "remove", "{{.path}}"], bust = ["worktrees", "prs"] }
 ```
 
+If the command fails, its error replaces the rows of the pane that ran it, even
+when other panes share the same recipe. Press `enter` or `esc` to dismiss it, or
+`y` to copy it to the clipboard.
+
 A key does nothing on a row that is missing a field its templates use, so
 `keys.x` above is skipped on rows without a `path`.
 
@@ -405,6 +409,7 @@ can sit inside a `stack`, but can't contain a stack or more tabs.
 | `1`–`9`                               | jump to pane                      |
 | `enter`                               | run the pane's `enter` key        |
 | `/`                                   | filter the table (`esc` clears)   |
+| `enter` / `esc`, `y`                  | dismiss / copy an action's error  |
 | `r`                                   | reload the pane                   |
 | `R`                                   | reload every pane on the page     |
 | `[` / `]`                             | previous / next tab in the pane   |
