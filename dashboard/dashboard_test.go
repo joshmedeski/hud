@@ -227,6 +227,48 @@ func TestListPaneReportsBadJSON(t *testing.T) {
 	}
 }
 
+func TestFailedActionErrorsOnlyItsPane(t *testing.T) {
+	fs := feeds{}
+	r := Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}}
+	failing := newSection("failing", r, fs).(*listPane)
+	other := newSection("other", r, fs).(*listPane)
+
+	msg := failing.fetch([]string{"sh", "-c", "echo boom; exit 1"})()
+	failing.Update(msg)
+	other.Update(msg)
+
+	if failing.actionErr == nil || !strings.Contains(failing.actionErr.Error(), "boom") {
+		t.Errorf("failing pane actionErr = %v", failing.actionErr)
+	}
+	if other.actionErr != nil || other.err != nil || len(other.items) != 1 {
+		t.Errorf("other pane actionErr = %v, err = %v, items = %v", other.actionErr, other.err, other.items)
+	}
+
+	if failing.Update(key("y")) == nil || failing.actionErr == nil {
+		t.Error("y should copy the error and keep it shown")
+	}
+	failing.Update(key("enter"))
+	if failing.actionErr != nil || len(failing.items) != 1 {
+		t.Errorf("enter should dismiss the error and show rows, actionErr = %v, items = %v", failing.actionErr, failing.items)
+	}
+}
+
+func TestEscDismissesActionErrorInsteadOfQuitting(t *testing.T) {
+	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{{{
+		Recipe: Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}},
+	}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := m.focused().(*listPane)
+	p.Update(p.fetch([]string{"false"})())
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if next.(Model).quit || cmd != nil || p.actionErr != nil {
+		t.Errorf("esc should dismiss the error, quit = %v, actionErr = %v", next.(Model).quit, p.actionErr)
+	}
+}
+
 func TestQuitKeyQuitsWithAction(t *testing.T) {
 	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{{{
 		Recipe: Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}, Keys: map[string]Action{"o": {Run: []string{"echo", "{{.Name}}"}, Quit: true}}},

@@ -264,7 +264,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.quit = true
 		return m, tea.Quit
 	}
-	if f, ok := m.focused().(*listPane); ok && (f.Filtering() || f.ConfirmPrompt() != "") {
+	if f, ok := m.focused().(*listPane); ok && (f.Filtering() || f.ConfirmPrompt() != "" || f.ActionFailed() && slices.Contains([]string{"enter", "esc", "y"}, msg.String())) {
 		return m.routeKey(msg)
 	}
 	if m.showHelp {
@@ -629,11 +629,14 @@ func (m Model) View() tea.View {
 		parts = append(parts, renderHeader(m.page, m.width, titles))
 	}
 
-	filtering, query, prompt, no := false, "", "", false
+	filtering, query, prompt, no, failed := false, "", "", false, false
 	if l, ok := m.focused().(*listPane); ok {
-		filtering, query, prompt, no = l.Filtering(), l.FilterQuery(), l.ConfirmPrompt(), l.ConfirmNo()
+		filtering, query, prompt, no, failed = l.Filtering(), l.FilterQuery(), l.ConfirmPrompt(), l.ConfirmNo(), l.ActionFailed()
 	}
 	footer := renderFooter(m.width, !m.hidePages, filtering, query)
+	if failed && !filtering {
+		footer = renderErrorFooter(m.width)
+	}
 
 	var content string
 	if m.showHelp {
