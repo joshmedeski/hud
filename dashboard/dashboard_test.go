@@ -227,6 +227,48 @@ func TestListPaneReportsBadJSON(t *testing.T) {
 	}
 }
 
+func TestFailedActionErrorsOnlyItsPane(t *testing.T) {
+	fs := feeds{}
+	r := Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}}
+	failing := newSection("failing", r, fs).(*listPane)
+	other := newSection("other", r, fs).(*listPane)
+
+	msg := failing.fetch([]string{"sh", "-c", "echo boom; exit 1"})()
+	failing.Update(msg)
+	other.Update(msg)
+
+	if failing.actionErr == nil || !strings.Contains(failing.actionErr.Error(), "boom") {
+		t.Errorf("failing pane actionErr = %v", failing.actionErr)
+	}
+	if other.actionErr != nil || other.err != nil || len(other.items) != 1 {
+		t.Errorf("other pane actionErr = %v, err = %v, items = %v", other.actionErr, other.err, other.items)
+	}
+
+	if failing.Update(key("y")) == nil || failing.actionErr == nil {
+		t.Error("y should copy the error and keep it shown")
+	}
+	failing.Update(key("enter"))
+	if failing.actionErr != nil || len(failing.items) != 1 {
+		t.Errorf("enter should dismiss the error and show rows, actionErr = %v, items = %v", failing.actionErr, failing.items)
+	}
+}
+
+func TestEscDismissesActionErrorInsteadOfQuitting(t *testing.T) {
+	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{{{
+		Recipe: Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}},
+	}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := m.focused().(*listPane)
+	p.Update(p.fetch([]string{"false"})())
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if next.(Model).quit || cmd != nil || p.actionErr != nil {
+		t.Errorf("esc should dismiss the error, quit = %v, actionErr = %v", next.(Model).quit, p.actionErr)
+	}
+}
+
 func TestQuitKeyQuitsWithAction(t *testing.T) {
 	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{{{
 		Recipe: Recipe{Command: `echo '[{"Name":"a"}]'`, Columns: []string{"Name"}, Keys: map[string]Action{"o": {Run: []string{"echo", "{{.Name}}"}, Quit: true}}},
@@ -778,6 +820,47 @@ func TestCalendarGroupsUpcomingDaysIntoColumns(t *testing.T) {
 	}
 }
 
+func TestClockSetting(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("a.toml", `clock = "24h"`)
+	write("b.toml", `clock = "12h"`)
+	write("bad.toml", `clock = "25h"`)
+	for _, tc := range []struct{ name, body, want string }{
+		{"later import wins", `import = ["a.toml", "b.toml"]`, "12h"},
+		{"own file wins", "import = [\"a.toml\", \"b.toml\"]\nclock = \"24h\"", "24h"},
+	} {
+		cfg, err := LoadConfig(write(strings.ReplaceAll(tc.name, " ", "")+".toml", tc.body))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if cfg.Clock != tc.want {
+			t.Errorf("%s: clock = %q, want %q", tc.name, cfg.Clock, tc.want)
+		}
+	}
+	if _, err := LoadConfig(write("invalid.toml", `import = ["bad.toml"]`)); err == nil || !strings.Contains(err.Error(), `"25h"`) {
+		t.Errorf("invalid clock error = %v", err)
+	}
+
+	t.Cleanup(func() { use24hClock = false })
+	if _, err := New(Config{Clock: "24h", Pages: []PageConfig{{Sections: [][]SectionConfig{{{Title: "t", Recipe: Recipe{Command: "true"}}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 10, 19, 14, 0, 0, 0, time.Local)
+	if got := clockTime(at); got != "14:00" {
+		t.Errorf("clockTime(14:00) = %q, want 14:00", got)
+	}
+	if got := clockTime(at.Add(-6*time.Hour - 30*time.Minute)); got != "07:30" {
+		t.Errorf("clockTime(07:30) = %q, want 07:30", got)
+	}
+}
+
 func TestCalendarBoldsCurrentAndDimsPastEvents(t *testing.T) {
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.Local)
 	at := func(hour int) string { return time.Date(2026, 10, 19, hour, 0, 0, 0, time.Local).Format(time.RFC3339) }
@@ -1110,5 +1193,78 @@ func TestReloadShowsSpinnerInTitle(t *testing.T) {
 	m = drain(m, cmd)
 	if sec.src().feed.fetching || m.spinner.running {
 		t.Error("spinner still running after reload")
+	}
+}
+
+func TestHideEmptyDropsPaneFromLayout(t *testing.T) {
+	cfg, err := LoadConfig(writeConfig(t, `
+[recipe.work]
+command = '''echo '[{"title":"a","group":"pr"}]' '''
+columns = ["title"]
+
+[[page]]
+sections = [[{ stack = [
+  { title = "Merged", recipe = "work", where = { group = "merged" }, hide_empty = true },
+  { title = "PRs", recipe = "work", where = { group = "pr" }, hide_empty = true },
+] }]]
+
+[[page]]
+sections = [[{ title = "Empty", command = "true", hide_empty = true }]]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.paneCount() != 2 {
+		t.Errorf("panes should show while loading, got %d", m.paneCount())
+	}
+	m = drain(m, m.Init())
+	view := ansi.Strip(m.viewPage())
+	if strings.Contains(view, "Merged") || !strings.Contains(view, "1 PRs") {
+		t.Errorf("empty pane should be hidden and the next renumbered:\n%s", view)
+	}
+	if got := m.focused().Title(); got != "PRs" {
+		t.Errorf("focused %q, want PRs", got)
+	}
+
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = drain(next.(Model), cmd)
+	m = m.moveFocus(1)
+	if view := ansi.Strip(m.viewPage()); !strings.Contains(view, "Nothing to show") {
+		t.Errorf("a page with every pane hidden = %q", view)
+	}
+}
+
+func TestZoomFillsPageWithFocusedPane(t *testing.T) {
+	m, err := New(Config{Pages: []PageConfig{{Sections: [][]SectionConfig{
+		{{Title: "Left", Recipe: Recipe{Command: "echo left"}}, {Title: "Right", Recipe: Recipe{Command: "echo right"}}},
+		{{Title: "Bottom", Recipe: Recipe{Command: "echo bottom"}}},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	press := func(k tea.KeyPressMsg) {
+		next, _ := m.Update(k)
+		m = next.(Model)
+	}
+	press(key("l"))
+	press(key("+"))
+	lines := strings.Split(ansi.Strip(m.viewPage()), "\n")
+	if len(lines) != m.contentHeight || !strings.HasPrefix(lines[0], "┌─ 2 Right") || lipgloss.Width(lines[0]) != m.width {
+		t.Fatalf("zoomed view should be one full-size pane, got top %q and %d lines", lines[0], len(lines))
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "Left") {
+		t.Error("zoomed view still shows other panes")
+	}
+	next, _ := m.handleMouseClick(tea.MouseClickMsg{X: 3, Y: m.height - 3, Button: tea.MouseLeft})
+	if got := next.(Model).focused().Title(); got != "Right" {
+		t.Errorf("click while zoomed focused %q", got)
+	}
+	press(key("-"))
+	if !strings.Contains(m.viewPage(), "Left") {
+		t.Error("- should restore every pane")
 	}
 }

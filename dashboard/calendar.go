@@ -95,12 +95,19 @@ func startOfDay(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, t.Location())
 }
 
+var use24hClock bool
+
 func clockTime(t time.Time) string {
 	if t.Equal(startOfDay(t)) {
 		return ""
 	}
+	if use24hClock {
+		return t.Format("15:04")
+	}
 	return strings.Replace(t.Format("3:04pm"), ":00", "", 1)
 }
+
+func (p *calendarPane) Hidden() bool { return p.hideWhen(len(p.days) == 0) }
 
 func (p *calendarPane) ContentHeight() int {
 	if _, ok := p.status(); ok || len(p.days) == 0 {

@@ -67,6 +67,11 @@ highlight = "8" # background of the selected row: any color from Colors
 ```
 
 A file that imports others wins over them, and a later import wins over an
+clock = "24h" # "12h" (default) or "24h"
+```
+
+`clock` sets the time format for every pane that shows a time. A file
+that imports others wins over them, and a later import wins over an
 earlier one.
 
 ## Recipes
@@ -83,6 +88,7 @@ A recipe is a `[recipe.<name>]` table:
 | `labels`  | Map of column → header text, replacing the generated title.                               |
 | `headers` | Set to `false` to hide the header row.                                                    |
 | `fit`     | In a `stack`, shrink the pane to its content and give the rest to the other panes.        |
+| `hide_empty` | Hide the pane while its command returns no rows (or no text). The other panes take its space. |
 | `where`   | Map of JSON key → value (or list of values). Only rows that match every key are shown.    |
 | `days`    | Show rows as a calendar of the next N days that have entries. See [Calendar](#calendar).  |
 | `date`    | JSON key holding each row's date, for `days`.                                             |
@@ -115,6 +121,10 @@ Any open pane using one of those entries reloads:
 ```toml
 keys.x = { run = ["git", "worktree", "remove", "{{.path}}"], bust = ["worktrees", "prs"] }
 ```
+
+If the command fails, its error replaces the rows of the pane that ran it, even
+when other panes share the same recipe. Press `enter` or `esc` to dismiss it, or
+`y` to copy it to the clipboard.
 
 A key does nothing on a row that is missing a field its templates use, so
 `keys.x` above is skipped on rows without a `path`.
@@ -303,7 +313,7 @@ overrides a field:
   `cache` replace the recipe's value.
 - `keys` are merged with the recipe's keys. A key set in both uses the
   section's command.
-- `fit` is on if either the recipe or the section sets it.
+- `fit` and `hide_empty` are on if either the recipe or the section sets them.
 
 ```toml
 [recipe.sesh]
@@ -403,9 +413,11 @@ can sit inside a `stack`, but can't contain a stack or more tabs.
 | `1`–`9`                               | jump to pane                      |
 | `enter`                               | run the pane's `enter` key        |
 | `/`                                   | filter the table (`esc` clears)   |
+| `enter` / `esc`, `y`                  | dismiss / copy an action's error  |
 | `r`                                   | reload the pane                   |
 | `R`                                   | reload every pane on the page     |
 | `[` / `]`                             | previous / next tab in the pane   |
+| `+` / `-`                             | zoom in / out of the pane         |
 | click                                 | focus pane and select row         |
 | scroll                                | move within the table under mouse |
 | double click                          | run `doubleclick`, else `enter`   |

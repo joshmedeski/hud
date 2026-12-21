@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ type Model struct {
 	tooSmall      bool
 	showHelp      bool
 	hidePages     bool
+	zoomed        bool
 	quit          bool
 	action        []string
 	lastClick     click
@@ -59,6 +61,7 @@ func New(cfg Config) (Model, error) {
 	if cfg.Highlight != "" {
 		colorCursor = parseColor(cfg.Highlight)
 	}
+	use24hClock = cfg.Clock == "24h"
 	var pages []page
 	fs := feeds{}
 	for i, pc := range cfg.Pages {
@@ -189,7 +192,7 @@ func (m Model) fetching() bool {
 
 func (m Model) initPage() tea.Cmd {
 	var cmds []tea.Cmd
-	for _, cols := range m.rows() {
+	for _, cols := range m.pages[m.page].rows {
 		for _, panes := range cols {
 			for _, sec := range panes {
 				cmds = append(cmds, sec.Init())
@@ -202,7 +205,7 @@ func (m Model) initPage() tea.Cmd {
 func (m Model) reloadPage() tea.Cmd {
 	seen := map[*feed]bool{}
 	var cmds []tea.Cmd
-	for _, cols := range m.rows() {
+	for _, cols := range m.pages[m.page].rows {
 		for _, panes := range cols {
 			for _, sec := range panes {
 				if s := sec.src(); !seen[s.feed] {
@@ -237,11 +240,27 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		return m.handleMouseWheel(msg), nil
 	}
+	prev := m.slot()
 	var cmds []tea.Cmd
 	for _, sec := range m.allSections() {
 		cmds = append(cmds, sec.Update(msg))
 	}
-	return m, tea.Batch(cmds...)
+	return m.refocus(prev), tea.Batch(cmds...)
+}
+
+func (m Model) refocus(prev Section) Model {
+	idx := 0
+	for _, cols := range m.rows() {
+		for _, panes := range cols {
+			for _, sec := range panes {
+				if sec == prev {
+					m.focus = idx
+				}
+				idx++
+			}
+		}
+	}
+	return m.withLayout()
 }
 
 func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -249,7 +268,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.quit = true
 		return m, tea.Quit
 	}
-	if f, ok := m.focused().(*listPane); ok && (f.Filtering() || f.ConfirmPrompt() != "") {
+	if f, ok := m.focused().(*listPane); ok && (f.Filtering() || f.ConfirmPrompt() != "" || f.ActionFailed() && slices.Contains([]string{"enter", "esc", "y"}, msg.String())) {
 		return m.routeKey(msg)
 	}
 	if m.showHelp {
@@ -269,6 +288,12 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "R", "shift+r":
 		return m, m.reloadPage()
+	case "+":
+		m.zoomed = true
+		return m, nil
+	case "-":
+		m.zoomed = false
+		return m, nil
 	case "[":
 		if t, ok := m.slot().(*tabbed); ok {
 			return m, t.cycle(-1)
@@ -281,14 +306,14 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.hidePages {
 			return m, nil
 		}
-		m.page, m.focus = (m.page+1)%len(m.pages), 0
+		m.page, m.focus, m.zoomed = (m.page+1)%len(m.pages), 0, false
 		m = m.withLayout()
 		return m, m.initPage()
 	case "shift+tab":
 		if m.hidePages {
 			return m, nil
 		}
-		m.page, m.focus = (m.page-1+len(m.pages))%len(m.pages), 0
+		m.page, m.focus, m.zoomed = (m.page-1+len(m.pages))%len(m.pages), 0, false
 		m = m.withLayout()
 		return m, m.initPage()
 	}
@@ -380,6 +405,13 @@ func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) Model {
 
 func (m Model) hit(x, y int) (idx int, sec Section, line int, ok bool) {
 	cy := y - m.headerHeight()
+	if m.zoomed {
+		if cy < 0 || cy >= m.contentHeight {
+			return 0, nil, 0, false
+		}
+		sec := m.focused()
+		return m.focus, sec, cy - 1, sec != nil
+	}
 	top, base := 0, 0
 	for r, cols := range m.rows() {
 		if cy >= top && cy < top+m.rowHeights[r] {
@@ -450,7 +482,21 @@ func paneCol(x int, widths []int) int {
 	return -1
 }
 
-func (m Model) rows() [][]column { return m.pages[m.page].rows }
+func (m Model) rows() [][]column {
+	var rows [][]column
+	for _, cols := range m.pages[m.page].rows {
+		var row []column
+		for _, panes := range cols {
+			if col := slices.DeleteFunc(slices.Clone(panes), Section.Hidden); len(col) > 0 {
+				row = append(row, col)
+			}
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
 
 func (m Model) paneCount() int {
 	n := 0
@@ -517,6 +563,9 @@ func (m Model) allSections() []Section {
 
 func (m Model) moveFocus(delta int) Model {
 	n := m.paneCount()
+	if n == 0 {
+		return m
+	}
 	m.focus = ((m.focus+delta)%n + n) % n
 	return m
 }
@@ -547,6 +596,7 @@ func (m Model) moveFocusRow(dir int) Model {
 func (m Model) withLayout() Model {
 	m.contentHeight = max(m.height-m.headerHeight()-1, 1)
 	rows := m.rows()
+	m.focus = min(m.focus, max(m.paneCount()-1, 0))
 	m.rowWidths = make([][]int, len(rows))
 	for r, cols := range rows {
 		m.rowWidths[r] = splitEvenly(max(m.width-2*len(cols), len(cols)), len(cols))
@@ -583,11 +633,14 @@ func (m Model) View() tea.View {
 		parts = append(parts, renderHeader(m.page, m.width, titles))
 	}
 
-	filtering, query, prompt, no := false, "", "", false
+	filtering, query, prompt, no, failed := false, "", "", false, false
 	if l, ok := m.focused().(*listPane); ok {
-		filtering, query, prompt, no = l.Filtering(), l.FilterQuery(), l.ConfirmPrompt(), l.ConfirmNo()
+		filtering, query, prompt, no, failed = l.Filtering(), l.FilterQuery(), l.ConfirmPrompt(), l.ConfirmNo(), l.ActionFailed()
 	}
 	footer := renderFooter(m.width, !m.hidePages, filtering, query)
+	if failed && !filtering {
+		footer = renderErrorFooter(m.width)
+	}
 
 	var content string
 	if m.showHelp {
@@ -611,6 +664,14 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) viewPage() string {
+	if len(m.rows()) == 0 {
+		return lipgloss.NewStyle().Height(m.contentHeight).Render(DimmedStyle().Render("  Nothing to show"))
+	}
+	if m.zoomed {
+		w, h := max(m.width-2, 1), max(m.contentHeight-2, 1)
+		pane := m.framePane(m.slot(), m.focus, w, h)
+		return renderFrame([]frameColumn{{width: w, panes: []framePane{pane}}}, m.contentHeight)
+	}
 	frames := make([]string, 0, len(m.rows()))
 	base := 0
 	for r, cols := range m.rows() {
@@ -620,28 +681,32 @@ func (m Model) viewPage() string {
 			heights := stackHeights(m.rowHeights[r], panes)
 			fc[i] = frameColumn{width: w, panes: make([]framePane, len(panes))}
 			for s, sec := range panes {
-				focused := m.focus == base
-				tabs, active := []string{sec.Title()}, 0
-				if t, ok := sec.(*tabbed); ok {
-					tabs, active = t.titles(), t.active
-				}
-				var spin string
-				if sec.src().feed.fetching {
-					spin = spinFrames[m.spinner.frame%len(spinFrames)]
-				}
-				fc[i].panes[s] = framePane{
-					number:  base + 1,
-					spinner: spin,
-					tabs:    tabs,
-					active:  active,
-					content: sec.View(w, heights[s], focused),
-					height:  heights[s],
-					focused: focused,
-				}
+				fc[i].panes[s] = m.framePane(sec, base, w, heights[s])
 				base++
 			}
 		}
 		frames = append(frames, renderFrame(fc, m.rowHeights[r]))
 	}
 	return lipgloss.JoinVertical(lipgloss.Top, frames...)
+}
+
+func (m Model) framePane(sec Section, idx, width, height int) framePane {
+	focused := m.focus == idx
+	tabs, active := []string{sec.Title()}, 0
+	if t, ok := sec.(*tabbed); ok {
+		tabs, active = t.titles(), t.active
+	}
+	var spin string
+	if sec.src().feed.fetching {
+		spin = spinFrames[m.spinner.frame%len(spinFrames)]
+	}
+	return framePane{
+		number:  idx + 1,
+		spinner: spin,
+		tabs:    tabs,
+		active:  active,
+		content: sec.View(width, height, focused),
+		height:  height,
+		focused: focused,
+	}
 }

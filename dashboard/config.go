@@ -15,19 +15,20 @@ import (
 )
 
 type Recipe struct {
-	Command string            `toml:"command"`
-	Columns []string          `toml:"columns"`
-	Keys    map[string]Action `toml:"keys"`
-	Refresh int               `toml:"refresh"`
-	Colors  map[string]any    `toml:"colors"`
-	Headers *bool             `toml:"headers"`
-	Labels  map[string]string `toml:"labels"`
-	Fit     bool              `toml:"fit"`
-	Where   map[string]any    `toml:"where"`
-	Days    int               `toml:"days"`
-	Date    string            `toml:"date"`
-	End     string            `toml:"end"`
-	Cache   any               `toml:"cache"`
+	Command   string            `toml:"command"`
+	Columns   []string          `toml:"columns"`
+	Keys      map[string]Action `toml:"keys"`
+	Refresh   int               `toml:"refresh"`
+	Colors    map[string]any    `toml:"colors"`
+	Headers   *bool             `toml:"headers"`
+	Labels    map[string]string `toml:"labels"`
+	Fit       bool              `toml:"fit"`
+	HideEmpty bool              `toml:"hide_empty"`
+	Where     map[string]any    `toml:"where"`
+	Days      int               `toml:"days"`
+	Date      string            `toml:"date"`
+	End       string            `toml:"end"`
+	Cache     any               `toml:"cache"`
 }
 
 type Cache struct {
@@ -99,6 +100,10 @@ type Config struct {
 	Highlight string            `toml:"highlight"`
 	Recipes   map[string]Recipe `toml:"recipe"`
 	Pages     []PageConfig      `toml:"page"`
+	Import  []string          `toml:"import"`
+	Clock   string            `toml:"clock"`
+	Recipes map[string]Recipe `toml:"recipe"`
+	Pages   []PageConfig      `toml:"page"`
 }
 
 func DefaultConfigPath() string {
@@ -147,6 +152,8 @@ func loadConfig(path string, seen map[string]bool) (Config, error) {
 		cfg.Pages = append(cfg.Pages, c.Pages...)
 		if c.Highlight != "" {
 			cfg.Highlight = c.Highlight
+		if c.Clock != "" {
+			cfg.Clock = c.Clock
 		}
 		return nil
 	}
@@ -184,6 +191,8 @@ func decodeConfig(path string) (Config, error) {
 	}
 	if cfg.Highlight != "" && parseColor(cfg.Highlight) == nil {
 		return cfg, fmt.Errorf("%s: highlight: unknown color %q", path, cfg.Highlight)
+	if cfg.Clock != "" && cfg.Clock != "12h" && cfg.Clock != "24h" {
+		return cfg, fmt.Errorf("%s: clock: want \"12h\" or \"24h\", got %q", path, cfg.Clock)
 	}
 	return cfg, nil
 }
@@ -275,6 +284,7 @@ func (c Config) merge(sc SectionConfig) (Recipe, error) {
 		base.Colors = sc.Colors
 	}
 	base.Fit = base.Fit || sc.Fit
+	base.HideEmpty = base.HideEmpty || sc.HideEmpty
 	if sc.Headers != nil {
 		base.Headers = sc.Headers
 	}
