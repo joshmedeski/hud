@@ -63,6 +63,10 @@ listed, and a recipe name defined in two files is an error.
 Top-level keys change how hud looks. They are optional:
 
 ```toml
+highlight = "8" # background of the selected row: any color from Colors
+```
+
+A file that imports others wins over them, and a later import wins over an
 clock = "24h" # "12h" (default) or "24h"
 ```
 
