@@ -441,6 +441,19 @@ sections = [[{ recipe = "prs" }]]
 	}
 }
 
+func TestOnlyFocusedPaneHighlightsSelectedRow(t *testing.T) {
+	p := loadedList(t, Recipe{Command: `echo '[{"Name":"a"},{"Name":"b"}]'`, Columns: []string{"Name"}})
+	p.cursorDown()
+	highlight := strings.Split(cursorStyle().Render("x"), "x")[0]
+	if view := p.View(40, 10, false); strings.Contains(view, highlight) {
+		t.Errorf("unfocused pane should not highlight a row: %q", view)
+	}
+	lines := strings.Split(p.View(40, 10, true), "\n")
+	if strings.Contains(lines[1], highlight) || !strings.Contains(lines[2], highlight) {
+		t.Errorf("focused pane should highlight only the remembered row: %q", lines)
+	}
+}
+
 func TestLongColumnTruncatesToKeepOthersVisible(t *testing.T) {
 	p := loadedList(t, Recipe{
 		Command: `echo '[{"Title":"Update Internal Payment Method on Account to Only Show Org-Related","Number":7235,"State":"OPEN"}]'`,
