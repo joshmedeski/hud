@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -112,11 +113,15 @@ type feed struct {
 type feeds map[string]*feed
 
 func (fs feeds) join(r Recipe) *feed {
-	f := fs[r.Command]
+	key := r.Command
+	if c, _ := r.cache(); c != nil && c.Scope != "" {
+		key += "\x00" + c.Scope
+	}
+	f := fs[key]
 	if f == nil {
 		f = &feed{}
 		if fs != nil {
-			fs[r.Command] = f
+			fs[key] = f
 		}
 	}
 	if f.cache == nil {
@@ -176,8 +181,11 @@ func (s *source) fetch(before []string, busts ...string) tea.Cmd {
 	return func() tea.Msg {
 		var failed error
 		if len(before) > 0 {
+			busted := bustPaths(busts)
 			if failed = runArgv(before); failed == nil {
-				bust(busts)
+				for _, path := range busted {
+					os.Remove(path)
+				}
 			} else {
 				busts = nil
 			}

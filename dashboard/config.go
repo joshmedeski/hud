@@ -35,6 +35,7 @@ type Cache struct {
 	Name  string   `toml:"name"`
 	TTL   string   `toml:"ttl"`
 	Watch []string `toml:"watch"`
+	Scope string   `toml:"scope"`
 }
 
 func (r Recipe) cache() (*Cache, error) {
@@ -54,7 +55,7 @@ func (r Recipe) cache() (*Cache, error) {
 		}
 		return &c, nil
 	}
-	return nil, fmt.Errorf("cache: want a duration like \"10m\" or { name = \"...\", ttl = \"10m\", watch = [...] }, got %v", r.Cache)
+	return nil, fmt.Errorf("cache: want a duration like \"10m\" or { name = \"...\", ttl = \"10m\", watch = [...], scope = \"repo\" }, got %v", r.Cache)
 }
 
 type Action struct {
@@ -221,6 +222,9 @@ func checkCache(r Recipe) error {
 		}
 		if !validCacheName(c.Name) {
 			return fmt.Errorf("cache.name %q can't contain a path", c.Name)
+		}
+		if c.Scope != "" && c.Scope != scopeRepo {
+			return fmt.Errorf("cache.scope: want %q, got %q", scopeRepo, c.Scope)
 		}
 	}
 	for name, action := range r.Keys {

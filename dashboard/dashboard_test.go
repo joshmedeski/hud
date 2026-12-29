@@ -3,9 +3,11 @@ package dashboard
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -998,7 +1000,7 @@ keys.x = { run = ["true"], bust = ["prs"] }
 	if c, _ := dotted.cache(); c == nil || c.Name != "wt" || !slices.Equal(dotted.Keys["x"].Bust, []string{"prs"}) {
 		t.Errorf("dotted cache or bust not parsed: %+v", dotted)
 	}
-	for _, bad := range []string{`cache = "soon"`, `cache = { ttl = "1h", tll = "2h" }`, `cache = 5`, `cache.name = "../x"`, `keys.x = { run = ["true"], bust = ["a/b"] }`} {
+	for _, bad := range []string{`cache = "soon"`, `cache = { ttl = "1h", tll = "2h" }`, `cache = 5`, `cache.name = "../x"`, `cache = { ttl = "1h", scope = "branch" }`, `keys.x = { run = ["true"], bust = ["a/b"] }`} {
 		cfg, err := LoadConfig(writeConfig(t, "[[page]]\nsections = [[{ title = \"t\", command = \"true\", "+bad+" }]]"))
 		if err != nil {
 			t.Fatal(err)
@@ -1072,11 +1074,216 @@ func TestCacheServesThenRefreshesAndBusts(t *testing.T) {
 	}
 }
 
+func enterDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Chdir(dir)
+	currentRepo = sync.OnceValue(findRepo)
+	t.Cleanup(func() { currentRepo = sync.OnceValue(findRepo) })
+}
+
+func isolateGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, name := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	args = append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func newRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "init")
+	return dir
+}
+
+func addWorktree(t *testing.T, repo string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "linked")
+	git(t, repo, "worktree", "add", "-q", dir)
+	return dir
+}
+
+func repoRecipe(cache map[string]any) Recipe {
+	cache["scope"] = "repo"
+	return Recipe{Command: `echo '[{"Name":"live"}]'`, Columns: []string{"Name"}, Cache: cache}
+}
+
+func openList(r Recipe, fs feeds) *listPane {
+	p := newSection("Items", r, fs).(*listPane)
+	feedAll(p, collect(p.Init()))
+	return p
+}
+
+func cacheFiles(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(CacheDir())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestRepoCacheIsPerRepoAndSharedByWorktrees(t *testing.T) {
+	for label, config := range map[string]map[string]any{
+		"named":   {"name": "work", "ttl": "1h"},
+		"unnamed": {"ttl": "1h"},
+	} {
+		t.Run(label, func(t *testing.T) {
+			isolateGit(t)
+			first, second := newRepo(t), newRepo(t)
+			linked := addWorktree(t, first)
+			subdir := filepath.Join(first, "sub")
+			if err := os.Mkdir(subdir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			r := repoRecipe(config)
+
+			enterDir(t, first)
+			newCache(r).write([]byte(`[{"Name":"first"}]`))
+
+			for _, dir := range []string{first, subdir, linked} {
+				enterDir(t, dir)
+				if p := openList(r, feeds{}); p.cells[0][0] != "first" {
+					t.Errorf("%s should share the repo's entry, got %v", dir, p.cells)
+				}
+			}
+			enterDir(t, second)
+			if p := openList(r, feeds{}); p.cells[0][0] != "live" {
+				t.Errorf("another repo's entry was shown: %v", p.cells)
+			}
+			enterDir(t, first)
+			if p := openList(r, feeds{}); p.cells[0][0] != "first" {
+				t.Errorf("another repo overwrote the entry: %v", p.cells)
+			}
+			if files := cacheFiles(t); len(files) != 2 {
+				t.Errorf("want one entry per repo, got %v", files)
+			}
+		})
+	}
+}
+
+func TestRepoCacheIsOffOutsideARepo(t *testing.T) {
+	isolateGit(t)
+	repo, outside := newRepo(t), t.TempDir()
+	r := repoRecipe(map[string]any{"name": "work"})
+	r.Keys = map[string]Action{"x": {Run: []string{"true"}, Bust: []string{"work"}}}
+	enterDir(t, repo)
+	newCache(r).write([]byte(`[{"Name":"repo"}]`))
+	os.WriteFile(cachePath("work"), []byte(`[{"Name":"plain"}]`), 0o644)
+	before := cacheFiles(t)
+
+	enterDir(t, outside)
+	p := openList(r, feeds{})
+	if p.cells[0][0] != "live" {
+		t.Errorf("a saved entry was shown outside a repo: %v", p.cells)
+	}
+	if after := cacheFiles(t); !slices.Equal(before, after) {
+		t.Errorf("nothing should be written outside a repo: %v -> %v", before, after)
+	}
+	feedAll(p, collect(p.Update(key("x"))))
+	enterDir(t, repo)
+	if out, _, _, _ := newCache(r).read(); !strings.Contains(string(out), "repo") {
+		t.Errorf("bust outside a repo touched a repo's entry: %q", out)
+	}
+}
+
+func TestBustDeletesOnlyTheCurrentReposEntry(t *testing.T) {
+	isolateGit(t)
+	first, second := newRepo(t), newRepo(t)
+	linked := addWorktree(t, first)
+	r := repoRecipe(map[string]any{"name": "work"})
+	entries := map[string]string{}
+	for _, dir := range []string{second, first} {
+		enterDir(t, dir)
+		c := newCache(r)
+		c.write([]byte(`[{"Name":"saved"}]`))
+		entries[dir] = c.path
+	}
+
+	enterDir(t, linked)
+	fs := feeds{}
+	pane := openList(r, fs)
+	actor := openList(Recipe{
+		Command: `echo '[{"Name":"actor"}]'`,
+		Columns: []string{"Name"},
+		Keys: map[string]Action{
+			"f": {Run: []string{"false"}, Bust: []string{"work"}},
+			"x": {Run: []string{"git", "-C", first, "worktree", "remove", linked}, Bust: []string{"work"}},
+		},
+	}, fs)
+
+	msgs := collect(actor.Update(key("f")))
+	if _, err := os.Stat(entries[first]); err != nil {
+		t.Errorf("a failed action should keep the entry: %v", err)
+	}
+	if cmd := pane.Update(msgs[0]); cmd != nil {
+		t.Error("a failed action should not reload other panes")
+	}
+
+	currentRepo = sync.OnceValue(findRepo)
+	msgs = collect(actor.Update(key("x")))
+	if failed := msgs[0].(loadedMsg).failed; failed != nil {
+		t.Fatal(failed)
+	}
+	if _, err := os.Stat(entries[first]); !os.IsNotExist(err) {
+		t.Errorf("the current repo's entry should be deleted, stat err %v", err)
+	}
+	if _, err := os.Stat(entries[second]); err != nil {
+		t.Errorf("another repo's entry should survive: %v", err)
+	}
+	if pane.Update(msgs[0]) == nil {
+		t.Error("a pane using the busted entry should reload")
+	}
+}
+
+func TestSameCommandWithAndWithoutRepoScopeStaySeparate(t *testing.T) {
+	isolateGit(t)
+	enterDir(t, newRepo(t))
+	scoped := repoRecipe(map[string]any{"name": "work"})
+	plain := scoped
+	plain.Cache = map[string]any{"name": "work"}
+	newCache(plain).write([]byte(`[{"Name":"plain"}]`))
+
+	fs := feeds{}
+	if p := openList(plain, fs); p.cells[0][0] != "plain" || p.feed.cache.path != cachePath("work") {
+		t.Errorf("unscoped entry changed: %v %s", p.cells, p.feed.cache.path)
+	}
+	if p := openList(scoped, fs); p.cells[0][0] != "live" {
+		t.Errorf("scoped pane used the unscoped entry: %v", p.cells)
+	}
+}
+
+func TestUnscopedCacheFilenames(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if c := newCache(Recipe{Command: "true", Cache: map[string]any{"name": "prs"}}); c.path != filepath.Join(CacheDir(), "prs") {
+		t.Errorf("named entry moved to %s", c.path)
+	}
+	if c := newCache(Recipe{Command: "true", Cache: "10m"}); c.path != filepath.Join(CacheDir(), "b5bea41b") {
+		t.Errorf("unnamed entry moved to %s", c.path)
+	}
+}
+
 func TestWatchedFileMakesCacheStale(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	watched := filepath.Join(t.TempDir(), "sesh.toml")
 	os.WriteFile(watched, nil, 0o644)
-	c := &cache{name: "w", watch: []string{watched}}
+	c := &cache{name: "w", path: cachePath("w"), watch: []string{watched}}
 	c.write([]byte("x"))
 	if _, _, stale, ok := c.read(); !ok || stale {
 		t.Fatalf("cache newer than watched file should be fresh: ok=%v stale=%v", ok, stale)

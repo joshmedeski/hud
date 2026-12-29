@@ -5,13 +5,20 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
+const scopeRepo = "repo"
+
+var currentRepo = sync.OnceValue(findRepo)
+
 type cache struct {
 	name  string
+	path  string
 	ttl   time.Duration
 	watch []string
 }
@@ -31,7 +38,20 @@ func newCache(r Recipe) *cache {
 	for i, w := range c.Watch {
 		watch[i] = expandHome(w)
 	}
-	return &cache{name: name, ttl: ttl, watch: watch}
+	path := cachePath(name)
+	if c.Scope == scopeRepo {
+		path = repoCachePath(name)
+	}
+	return &cache{name: name, path: path, ttl: ttl, watch: watch}
+}
+
+func findRepo() string {
+	out, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	dir := strings.TrimSuffix(string(out), "\n")
+	if err != nil || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return dir
 }
 
 func CacheDir() string {
@@ -45,6 +65,15 @@ func CacheDir() string {
 
 func cachePath(name string) string { return filepath.Join(CacheDir(), name) }
 
+func repoCachePath(name string) string {
+	repo := currentRepo()
+	if repo == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(repo))
+	return cachePath(name + "@" + hex.EncodeToString(sum[:8]))
+}
+
 func expandHome(path string) string {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
 		home, _ := os.UserHomeDir()
@@ -54,14 +83,14 @@ func expandHome(path string) string {
 }
 
 func (c *cache) read() (out []byte, at time.Time, stale, ok bool) {
-	if c == nil {
+	if c == nil || c.path == "" {
 		return nil, at, false, false
 	}
-	info, err := os.Stat(cachePath(c.name))
+	info, err := os.Stat(c.path)
 	if err != nil {
 		return nil, at, false, false
 	}
-	if out, err = os.ReadFile(cachePath(c.name)); err != nil {
+	if out, err = os.ReadFile(c.path); err != nil {
 		return nil, at, false, false
 	}
 	at = info.ModTime()
@@ -75,10 +104,10 @@ func (c *cache) read() (out []byte, at time.Time, stale, ok bool) {
 }
 
 func (c *cache) write(out []byte) {
-	if c == nil || os.MkdirAll(CacheDir(), 0o755) != nil {
+	if c == nil || c.path == "" || os.MkdirAll(CacheDir(), 0o755) != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(CacheDir(), c.name+".*")
+	tmp, err := os.CreateTemp(CacheDir(), filepath.Base(c.path)+".*")
 	if err != nil {
 		return
 	}
@@ -87,13 +116,18 @@ func (c *cache) write(out []byte) {
 		os.Remove(tmp.Name())
 		return
 	}
-	os.Rename(tmp.Name(), cachePath(c.name))
+	os.Rename(tmp.Name(), c.path)
 }
 
-func bust(names []string) {
+func bustPaths(names []string) []string {
+	var paths []string
 	for _, name := range names {
-		os.Remove(cachePath(name))
+		paths = append(paths, cachePath(name))
+		if path := repoCachePath(name); path != "" {
+			paths = append(paths, path)
+		}
 	}
+	return paths
 }
 
 func age(d time.Duration) string {

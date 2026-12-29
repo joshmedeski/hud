@@ -268,6 +268,7 @@ cache = "10m"
 | `ttl`   | Run the command again once the saved output is older than this (`90s`, `1h`). |
 | `watch` | Files that make the saved output stale when they change. `~/` is expanded.    |
 | `name`  | Name of the cache entry, for `bust` and for finding its file.                 |
+| `scope` | Set to `"repo"` to keep a separate entry for each git repo.                   |
 
 Commands that read local files can use `watch` instead of a timer. They stay
 cached until a file they depend on changes:
@@ -284,10 +285,30 @@ While a pane shows saved output, its title shows how old the output is
 (`Sessions · 4m`). `r` and `R` always run the command. A failed run leaves
 the saved output alone.
 
+An entry is normally shared by every directory you open hud from. If a command's
+output depends on the repo you're in, set `scope = "repo"`:
+
+```toml
+[recipe.worktrees]
+command = "my-worktrees --json"
+columns = ["branch", "path"]
+keys.x = { run = ["git", "worktree", "remove", "{{.path}}"], bust = ["repo-work"] }
+cache = { name = "repo-work", ttl = "5m", scope = "repo" }
+```
+
+Each repo gets its own entry, based on the directory hud was opened from. All
+worktrees of a repo share one entry, so the command should print the same thing
+in each of them. Outside a git repo nothing is saved or read, and the command
+runs every time the pane first loads.
+
+`bust` takes the plain `name`. It deletes the current repo's entry, along with
+any unscoped entry of that name, and leaves other repos' entries alone.
+
 Each entry is a plain file holding the command's raw output, in
 `$XDG_CACHE_HOME/hud/` (or `~/.cache/hud/`). Its name is `name`, or a short
-hash of the command when `name` isn't set. Its modification time is when it
-was saved. You can manage the cache with ordinary tools:
+hash of the command when `name` isn't set. With `scope = "repo"`, `@` and a hash
+of the repo's git directory are added (`repo-work@1f0c9a7be2d34856`). Its
+modification time is when it was saved. You can manage the cache with ordinary tools:
 
 ```sh
 ls -lt ~/.cache/hud                       # what's cached, newest first
@@ -355,7 +376,8 @@ sections = [[
 ```
 
 The command runs once, and `r`, `R`, `refresh` or a `keys` action reloads every
-pane that shares it. When panes set different `refresh` values, the shortest
+pane that shares it. A pane whose cache has `scope = "repo"` only shares with
+other repo-scoped panes. When panes set different `refresh` values, the shortest
 one wins.
 
 To stack panes inside one column of a row, give the row a `stack` of sections
