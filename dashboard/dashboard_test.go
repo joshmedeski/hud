@@ -1450,3 +1450,85 @@ func TestZoomFillsPageWithFocusedPane(t *testing.T) {
 		t.Error("- should restore every pane")
 	}
 }
+
+func TestSpinnerFramesAreAnimatable(t *testing.T) {
+	for name, style := range spinnerStyles {
+		if style.Verb == "" || style.Interval <= 0 || len(style.Frames) == 0 {
+			t.Fatalf("%s is incomplete: %+v", name, style)
+		}
+		for _, frame := range style.Frames {
+			if lipgloss.Width(frame) != lipgloss.Width(style.Frames[0]) {
+				t.Errorf("%s frame %q changes width", name, frame)
+			}
+		}
+	}
+	slow := spinnerStyles["thinking"]
+	if slow.frameAt(0) != slow.Frames[0] || slow.frameAt(1) != slow.Frames[0] || slow.frameAt(2) != slow.Frames[1] {
+		t.Error("a 200ms spinner should hold each frame for two ticks")
+	}
+}
+
+func TestSpinnerInheritance(t *testing.T) {
+	cfg, err := LoadConfig(writeConfig(t, `
+spinner = "searching"
+
+[recipe.prs]
+command = "true"
+spinner = "connecting"
+
+[[page]]
+sections = [[
+  { title = "Global", command = "true" },
+  { title = "Recipe", recipe = "prs" },
+  { title = "Section", recipe = "prs", spinner = "thinking" },
+]]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"searching", "connecting", "thinking"} {
+		r, err := cfg.resolve(cfg.Pages[0].Sections[0][i])
+		if err != nil || r.Spinner != want {
+			t.Errorf("section %d spinner = %q, %v, want %q", i, r.Spinner, err, want)
+		}
+	}
+	if _, err := LoadConfig(writeConfig(t, `spinner = "nope"`)); err == nil || !strings.Contains(err.Error(), "searching") {
+		t.Errorf("unknown spinner error should list the names, got %v", err)
+	}
+	if _, err := (Config{}).resolve(SectionConfig{Recipe: Recipe{Spinner: "nope"}}); err == nil {
+		t.Error("unknown section spinner accepted")
+	}
+}
+
+func TestNamedSpinnerMovesFromPaneToTitle(t *testing.T) {
+	m, err := New(Config{Spinner: "searching", Pages: []PageConfig{{Sections: [][]SectionConfig{{{Title: "One", Recipe: Recipe{Command: "echo hi"}}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := m.Init()
+	if view := ansi.Strip(m.viewPage()); !strings.Contains(view, "│  ●··· Searching…") || !strings.Contains(view, "─ 1 One ─") {
+		t.Errorf("first load should animate inside the pane:\n%s", view)
+	}
+	m = drain(m, cmd)
+	m.spinner.frame = 0
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'R', Text: "R"})
+	m = next.(Model)
+	view := ansi.Strip(m.viewPage())
+	if !strings.Contains(view, "─ 1 One ●··· ─") || !strings.Contains(view, "hi") {
+		t.Errorf("reload should animate in the title and keep the output:\n%s", view)
+	}
+	if view := ansi.Strip(drain(m, cmd).viewPage()); strings.Contains(view, "●") {
+		t.Errorf("spinner still shown after reload:\n%s", view)
+	}
+}
+
+func TestWideSpinnerFitsNarrowTitles(t *testing.T) {
+	for width := 1; width < 30; width++ {
+		p := framePane{number: 1, spinner: "●···", tabs: []string{"A long pane title"}, height: 1}
+		for _, line := range p.box(width) {
+			if lipgloss.Width(line) != width+2 {
+				t.Errorf("width %d: line %q is %d wide", width, ansi.Strip(line), lipgloss.Width(line))
+			}
+		}
+	}
+}
