@@ -64,6 +64,7 @@ Top-level keys change how hud looks. They are optional:
 
 ```toml
 clock = "24h" # "12h" (default) or "24h"
+spinner = "searching" # see Spinners
 ```
 
 `clock` sets the time format for every pane that shows a time. A file
@@ -90,6 +91,7 @@ A recipe is a `[recipe.<name>]` table:
 | `date`    | JSON key holding each row's date, for `days`.                                             |
 | `end`     | JSON key holding each row's end date, for `days`.                                         |
 | `cache`   | Keep the output on disk and show it right away next time. See [Cache](#cache).            |
+| `spinner` | Animation to show while the command runs. See [Spinners](#spinners).                      |
 
 ### Keys
 
@@ -320,14 +322,44 @@ gh pr list --json ... > ~/.cache/hud/prs  # warm it from a script or cron job
 A named entry isn't tied to its command. If you change the command, `rm` the
 entry so the old output isn't shown.
 
+### Spinners
+
+Set `spinner` to choose what a pane shows while its command runs. At the top
+level it applies to every pane, and a recipe or section can pick its own:
+
+```toml
+spinner = "searching"
+
+[recipe.prs]
+command = "gh pr list --json number,title,state"
+columns = ["number", "title", "state"]
+spinner = "connecting"
+```
+
+The first load shows the animation and its verb in the pane (`●··· Searching…`).
+Later reloads show it in the title, so the rows stay visible. Without `spinner`,
+the pane number turns into a small braille spinner.
+
+The names are:
+`thinking`, `searching`, `reading`, `writing`, `installing`, `compiling`,
+`runningTests`, `retrying`, `thinkingDeeper`, `waitingForYou`, `deploying`,
+`planning`, `randomSelection`, `streaming`, `spinningUp`, `undoing`,
+`handingOff`, `compacting`, `reviewing`, `connecting`, `findingTheBug`,
+`rateLimited`, `delegating`, `callingTools`, `askingToRun`, `clicking`,
+`remembering`, `fixingConflicts`, `sleeping`, `spending`, `goingInCircles`,
+`doubleChecking`, `listening`, `done`.
+
+They come from [cli-kit](https://github.com/benjilx/cli-kit) by Ben Gordon, under the
+[MIT license](dashboard/spinners.LICENSE).
+
 ## Pages and sections
 
 A section has a `title`, an optional `recipe` to start from, and any recipe
 field to override. This lets several panes share one recipe. When a section
 overrides a field:
 
-- `command`, `columns`, `colors`, `labels`, `headers`, `where`, `refresh` and
-  `cache` replace the recipe's value.
+- `command`, `columns`, `colors`, `labels`, `headers`, `where`, `refresh`,
+  `cache` and `spinner` replace the recipe's value.
 - `keys` are merged with the recipe's keys. A key set in both uses the
   section's command.
 - `fit` and `hide_empty` are on if either the recipe or the section sets them.

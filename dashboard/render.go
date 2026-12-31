@@ -149,11 +149,15 @@ func (p framePane) titleBar(width int) string {
 		}
 	}
 	number := strconv.Itoa(p.number)
-	if p.spinner != "" {
+	trailing := ""
+	if isWide(p.spinner) {
+		trailing = " " + text.Render(p.spinner)
+	} else if p.spinner != "" {
 		number = p.spinner
 	}
 	title := text.Render(number+" ") + strings.Join(tabs, DimmedStyle().Render(" - "))
-	title = ansi.Truncate(title, width-4, "…")
+	title = ansi.Truncate(title, max(width-4-lipgloss.Width(trailing), 0), "…") + trailing
+	title = ansi.Truncate(title, width-4, "")
 	filler := max(width-3-lipgloss.Width(title), 1)
 	return border.Render("─") + " " + title + " " + border.Render(strings.Repeat("─", filler))
 }

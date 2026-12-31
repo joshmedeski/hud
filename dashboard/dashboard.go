@@ -692,16 +692,25 @@ func (m Model) framePane(sec Section, idx, width, height int) framePane {
 	if t, ok := sec.(*tabbed); ok {
 		tabs, active = t.titles(), t.active
 	}
+	content := sec.View(width, height, focused)
 	var spin string
-	if sec.src().feed.fetching {
-		spin = spinFrames[m.spinner.frame%len(spinFrames)]
+	if s := sec.src(); s.feed.fetching {
+		style, named := spinnerStyles[s.recipe.Spinner]
+		switch {
+		case named && s.loading:
+			content = style.loadingLine(m.spinner.frame)
+		case named:
+			spin = style.frameAt(m.spinner.frame)
+		default:
+			spin = spinFrames[m.spinner.frame%len(spinFrames)]
+		}
 	}
 	return framePane{
 		number:  idx + 1,
 		spinner: spin,
 		tabs:    tabs,
 		active:  active,
-		content: sec.View(width, height, focused),
+		content: content,
 		height:  height,
 		focused: focused,
 	}

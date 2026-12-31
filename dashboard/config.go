@@ -29,6 +29,7 @@ type Recipe struct {
 	Date      string            `toml:"date"`
 	End       string            `toml:"end"`
 	Cache     any               `toml:"cache"`
+	Spinner   string            `toml:"spinner"`
 }
 
 type Cache struct {
@@ -99,6 +100,7 @@ type PageConfig struct {
 type Config struct {
 	Import  []string          `toml:"import"`
 	Clock   string            `toml:"clock"`
+	Spinner string            `toml:"spinner"`
 	Recipes map[string]Recipe `toml:"recipe"`
 	Pages   []PageConfig      `toml:"page"`
 }
@@ -150,6 +152,7 @@ func loadConfig(path string, seen map[string]bool) (Config, error) {
 		if c.Clock != "" {
 			cfg.Clock = c.Clock
 		}
+		cfg.Spinner = cmp.Or(c.Spinner, cfg.Spinner)
 		return nil
 	}
 	for _, imp := range own.Import {
@@ -187,6 +190,9 @@ func decodeConfig(path string) (Config, error) {
 	if cfg.Clock != "" && cfg.Clock != "12h" && cfg.Clock != "24h" {
 		return cfg, fmt.Errorf("%s: clock: want \"12h\" or \"24h\", got %q", path, cfg.Clock)
 	}
+	if err := checkSpinner(cfg.Spinner); err != nil {
+		return cfg, fmt.Errorf("%s: %w", path, err)
+	}
 	return cfg, nil
 }
 
@@ -199,6 +205,10 @@ func (c Config) resolve(sc SectionConfig) (Recipe, error) {
 		return r, fmt.Errorf("section %q: days needs date and columns", sc.Title)
 	}
 	if err := checkCache(r); err != nil {
+		return r, fmt.Errorf("section %q: %w", sc.Title, err)
+	}
+	r.Spinner = cmp.Or(r.Spinner, c.Spinner)
+	if err := checkSpinner(r.Spinner); err != nil {
 		return r, fmt.Errorf("section %q: %w", sc.Title, err)
 	}
 	for col, rule := range r.Colors {
@@ -273,6 +283,7 @@ func (c Config) merge(sc SectionConfig) (Recipe, error) {
 	base.Days = cmp.Or(sc.Days, base.Days)
 	base.Date = cmp.Or(sc.Date, base.Date)
 	base.End = cmp.Or(sc.End, base.End)
+	base.Spinner = cmp.Or(sc.Spinner, base.Spinner)
 	if sc.Columns != nil {
 		base.Columns = sc.Columns
 	}
